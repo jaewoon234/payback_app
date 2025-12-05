@@ -15,29 +15,26 @@ import {
   View,
 } from "react-native";
 
-/* ---------- 임시: AdMob 모듈이 문제일 때 플레이스홀더로 대체 ---------- */
+/* ---------- AdMob 대체 placeholder ---------- */
 const AdMobBanner: React.FC<any> = () => {
   return (
     <View style={{ padding: 8 }}>
-      <Text style={{ fontSize: 12, color: "#888" }}>배너 광고 자리 (임시)</Text>
+      <Text style={{ fontSize: 12, color: "#888" }}></Text>
     </View>
   );
 };
-const AdMobInterstitial = {
-  setAdUnitID: async () => {},
-  requestAdAsync: async () => {},
-  showAdAsync: async () => {},
-};
-const setTestDeviceIDAsync = async () => {};
-/* ------------------------------------------------------------------ */
+/* ---------------------------------------------- */
 
 const STORAGE_KEYS = {
   RATE: "@hourly_rate",
   ENTRIES: "@work_entries",
   INCLUDE_WEEKLY: "@include_weekly",
+  PRESCRIBED_DAYS: "@prescribed_days",
 };
+
 const WEEKLY_HOUR_THRESHOLD = 15;
 
+// 날짜 포맷
 function formatDateKey(d: Date) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -51,7 +48,7 @@ function startOfMonthWeekday(year: number, month: number) {
   return new Date(year, month, 1).getDay();
 }
 
-/** Entry 타입 변경: 시간 기반(hour) 은 시작/종료 시각 저장 + 계산된 hours */
+// Entry 타입
 type Entry =
   | {
       mode: "hour";
@@ -59,16 +56,15 @@ type Entry =
       startMinute: number;
       endHour: number;
       endMinute: number;
-      hours: number; // 소수 시간(예: 8.5)
+      hours: number;
       entryRate?: number | null;
     }
   | { mode: "daily"; dailyRate: number };
 
 export default function Index() {
-  // 달력 기준
   const today = new Date();
   const [year, setYear] = useState(today.getFullYear());
-  const [month, setMonth] = useState(today.getMonth()); // 0-based
+  const [month, setMonth] = useState(today.getMonth());
 
   // 데이터
   const [entries, setEntries] = useState<Record<string, Entry>>({});
@@ -76,77 +72,77 @@ export default function Index() {
   const [rateNum, setRateNum] = useState<number>(0);
   const [includeWeekly, setIncludeWeekly] = useState<boolean>(false);
 
-  // 모달 상태
+  // ⭐ 추가: 소정근로일 (사용자가 설정)
+  const [prescribedDays, setPrescribedDays] = useState<string>("5");
+  const prescribedDaysNum = Number(prescribedDays) || 5;
+
+  // 모달
   const [rateModalVisible, setRateModalVisible] = useState(false);
   const [dayModalVisible, setDayModalVisible] = useState(false);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
 
-  // 입력 폼 (날짜 모달) — 시작/종료 시간 필드로 변경
+  // 날짜 입력 폼
   const [inputMode, setInputMode] = useState<"hour" | "daily">("hour");
-  const [startHour, setStartHour] = useState<string>(""); // "8"
-  const [startMinute, setStartMinute] = useState<string>(""); // "30"
-  const [endHour, setEndHour] = useState<string>(""); // "17"
-  const [endMinute, setEndMinute] = useState<string>(""); // "0"
+  const [startHour, setStartHour] = useState<string>("");
+  const [startMinute, setStartMinute] = useState<string>("");
+  const [endHour, setEndHour] = useState<string>("");
+  const [endMinute, setEndMinute] = useState<string>("");
   const [inputDailyRate, setInputDailyRate] = useState<string>("");
   const [useGlobalRateForDay, setUseGlobalRateForDay] = useState<boolean>(true);
 
-  // 복사/붙여넣기용 state
+  // 복사 기능
   const [copiedEntry, setCopiedEntry] = useState<Entry | null>(null);
-
   const saveCountRef = useRef<number>(0);
 
-  useEffect(() => {
-    setRateNum(Number(rate) || 0);
-  }, [rate]);
-
+  /* ---------- 데이터 불러오기 ---------- */
   useEffect(() => {
     (async () => {
       try {
         const r = await AsyncStorage.getItem(STORAGE_KEYS.RATE);
         const e = await AsyncStorage.getItem(STORAGE_KEYS.ENTRIES);
         const incl = await AsyncStorage.getItem(STORAGE_KEYS.INCLUDE_WEEKLY);
+        const pd = await AsyncStorage.getItem(STORAGE_KEYS.PRESCRIBED_DAYS);
+
         if (r) setRate(r);
         if (e) setEntries(JSON.parse(e));
         if (incl) setIncludeWeekly(incl === "true");
+        if (pd) setPrescribedDays(pd);
       } catch (err) {
         console.log("load error", err);
       }
     })();
   }, []);
 
+  useEffect(() => {
+    setRateNum(Number(rate) || 0);
+  }, [rate]);
+
   async function persistEntries(next: Record<string, Entry>) {
     setEntries(next);
-    try {
-      await AsyncStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(next));
-    } catch (err) {
-      console.log(err);
-    }
+    await AsyncStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(next));
   }
   async function persistRate(next: string) {
     setRate(next);
-    try {
-      await AsyncStorage.setItem(STORAGE_KEYS.RATE, next.toString());
-    } catch (err) {
-      console.log(err);
-    }
+    await AsyncStorage.setItem(STORAGE_KEYS.RATE, next.toString());
   }
   async function persistIncludeWeekly(val: boolean) {
     setIncludeWeekly(val);
-    try {
-      await AsyncStorage.setItem(
-        STORAGE_KEYS.INCLUDE_WEEKLY,
-        val ? "true" : "false"
-      );
-    } catch (err) {
-      console.log(err);
-    }
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.INCLUDE_WEEKLY,
+      val ? "true" : "false"
+    );
+  }
+  async function persistPrescribedDays(val: string) {
+    setPrescribedDays(val);
+    await AsyncStorage.setItem(STORAGE_KEYS.PRESCRIBED_DAYS, val);
   }
 
-  // 달력 그리드 생성
+  /* ---------- 달력 ---------- */
   function getMonthGrid() {
     const dim = daysInMonth(year, month);
-    const startWeekday = startOfMonthWeekday(year, month); // 0=Sun
+    const startWeekday = startOfMonthWeekday(year, month);
     const cells: (Date | null)[] = [];
+
     for (let i = 0; i < startWeekday; i++) cells.push(null);
     for (let d = 1; d <= dim; d++) cells.push(new Date(year, month, d));
     while (cells.length % 7 !== 0) cells.push(null);
@@ -156,22 +152,17 @@ export default function Index() {
   function openDayModal(key: string) {
     const e = entries[key];
     setSelectedDateKey(key);
+
     if (e) {
       if (e.mode === "hour") {
         setInputMode("hour");
-        setStartHour(String(e.startHour ?? ""));
-        setStartMinute(String(e.startMinute ?? ""));
-        setEndHour(String(e.endHour ?? ""));
-        setEndMinute(String(e.endMinute ?? ""));
-        setUseGlobalRateForDay(!(e as any).entryRate);
-        setInputDailyRate("");
+        setStartHour(String(e.startHour));
+        setStartMinute(String(e.startMinute));
+        setEndHour(String(e.endHour));
+        setEndMinute(String(e.endMinute));
       } else {
         setInputMode("daily");
-        setInputDailyRate(String((e as any).dailyRate ?? ""));
-        setStartHour("");
-        setStartMinute("");
-        setEndHour("");
-        setEndMinute("");
+        setInputDailyRate(String(e.dailyRate));
       }
     } else {
       setInputMode("hour");
@@ -180,8 +171,8 @@ export default function Index() {
       setEndHour("");
       setEndMinute("");
       setInputDailyRate("");
-      setUseGlobalRateForDay(true);
     }
+
     setDayModalVisible(true);
   }
 
@@ -189,58 +180,7 @@ export default function Index() {
     setSelectedDateKey(null);
     setDayModalVisible(false);
   }
-
-  function earningsForEntry(e?: Entry) {
-    if (!e) return 0;
-    if (e.mode === "daily") return e.dailyRate;
-    const rateToUse =
-      (e as any).entryRate && (e as any).entryRate > 0
-        ? (e as any).entryRate
-        : rateNum;
-    return (e.hours || 0) * rateToUse;
-  }
-
-  function calculateTotalsForMonth() {
-    const cells = getMonthGrid();
-    const weeks: (Date | null)[][] = [];
-    for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
-
-    let baseSum = 0;
-    let weeklyBonus = 0;
-
-    for (const week of weeks) {
-      let weekHours = 0;
-      let daysWorked = 0;
-      for (const day of week) {
-        if (!day) continue;
-        const key = formatDateKey(day);
-        const e = entries[key];
-        if (e) {
-          if (e.mode === "hour") {
-            weekHours += e.hours || 0;
-            if ((e.hours || 0) > 0) daysWorked++;
-            baseSum += earningsForEntry(e);
-          } else {
-            baseSum += earningsForEntry(e);
-            if ((e as any).dailyRate > 0) daysWorked++;
-          }
-        }
-      }
-      if (
-        includeWeekly &&
-        weekHours >= WEEKLY_HOUR_THRESHOLD &&
-        daysWorked > 0
-      ) {
-        const avg = weekHours / daysWorked;
-        weeklyBonus += avg * rateNum;
-      }
-    }
-    return { baseSum, weeklyBonus, total: baseSum + weeklyBonus };
-  }
-
-  const totals = calculateTotalsForMonth();
-
-  /* ---------- 핵심 변경: 시작/종료 시간으로 근무시간 계산 ---------- */
+  /* ---------- 시간 계산 유틸 ---------- */
   function parseIntSafe(s: string) {
     const n = Number(s);
     return Number.isFinite(n) ? Math.floor(n) : NaN;
@@ -252,30 +192,24 @@ export default function Index() {
     eH: number,
     eM: number
   ) {
-    // 입력은 0<=hour<=23, 0<=minute<=59 (검증은 호출부에서)
-    // 같은 날로 계산. 만약 end <= start 이면 다음날로 간주 (야간근무)
     const start = sH * 60 + sM;
     let end = eH * 60 + eM;
     let durationMin = end - start;
     if (durationMin <= 0) {
-      // 다음날로 넘겼다고 가정
+      // 다음날로 넘긴 것으로 간주
       durationMin = 24 * 60 - start + end;
     }
-    return Math.round((durationMin / 60) * 100) / 100; // 소수 둘째 자리 반올림
+    return Math.round((durationMin / 60) * 100) / 100;
   }
-  /* --------------------------------------------------------------- */
 
-  // ---------- 새로 추가된 복사/붙여넣기 관련 유틸/핸들러 ----------
-  // 현재 모달 입력값(또는 이미 저장된 entries[selectedDateKey])를 Entry 형태로 만들어 반환
+  /* ---------- 입력 -> Entry 변환 ---------- */
   function buildEntryFromInputs(): Entry | null {
     if (inputMode === "hour") {
       const sH = parseIntSafe(startHour);
       const sM = parseIntSafe(startMinute);
       const eH = parseIntSafe(endHour);
       const eM = parseIntSafe(endMinute);
-      if ([sH, sM, eH, eM].some((v) => Number.isNaN(v))) {
-        return null;
-      }
+      if ([sH, sM, eH, eM].some((v) => Number.isNaN(v))) return null;
       const hoursDecimal = computeHoursFromTimes(sH, sM, eH, eM);
       return {
         mode: "hour",
@@ -294,8 +228,8 @@ export default function Index() {
     }
   }
 
+  /* ---------- 복사/붙여넣기 ---------- */
   function handleCopyCurrent() {
-    // 우선 저장된 항목이 있으면 그것을 복사, 없으면 입력 중인 값을 복사 시도
     if (selectedDateKey && entries[selectedDateKey]) {
       setCopiedEntry(JSON.parse(JSON.stringify(entries[selectedDateKey])));
       Alert.alert("복사됨", "해당 근무 정보가 복사되었습니다.");
@@ -319,22 +253,19 @@ export default function Index() {
       Alert.alert("붙여넣기 실패", "복사된 근무 정보가 없습니다.");
       return;
     }
-    // deep copy
     const item = JSON.parse(JSON.stringify(copiedEntry)) as Entry;
     const next = { ...entries };
     next[selectedDateKey] = item;
     await persistEntries(next);
     Alert.alert("붙여넣기 완료", "복사된 근무 정보가 붙여넣어졌습니다.");
-    // modal 닫고 달력에 반영되도록
     closeDayModal();
   }
-  // ----------------------------------------------------------------
 
+  /* ---------- 저장 로직 (날짜 모달) ---------- */
   async function saveDayEntry() {
     if (!selectedDateKey) return;
 
     if (inputMode === "hour") {
-      // 유효성 검사
       const sH = parseIntSafe(startHour);
       const sM = parseIntSafe(startMinute);
       const eH = parseIntSafe(endHour);
@@ -368,7 +299,6 @@ export default function Index() {
         return;
       }
       if (hoursDecimal > 24) {
-        // 논리 오류 가능성 경고
         const proceed = await new Promise<boolean>((resolve) => {
           Alert.alert(
             "경고",
@@ -407,21 +337,14 @@ export default function Index() {
 
     closeDayModal();
 
-    // 전면 광고 호출(플레이스홀더라서 동작 없음)
+    // (원래는 광고 노출 코드 등)
     saveCountRef.current += 1;
-    try {
-      if (saveCountRef.current % 4 === 0) {
-        await AdMobInterstitial.setAdUnitID("test");
-        await AdMobInterstitial.requestAdAsync({ servePersonalizedAds: true });
-        await AdMobInterstitial.showAdAsync();
-      }
-    } catch (err) {
-      console.log("Interstitial err", err);
-    }
   }
 
   async function saveRateAndClose() {
+    // 시급과 함께 소정근로일도 저장
     await persistRate(String(Number(rate) || 0));
+    await persistPrescribedDays(String(prescribedDaysNum));
     setRateModalVisible(false);
   }
 
@@ -439,6 +362,68 @@ export default function Index() {
     setYear(ny);
   }
 
+  /* ---------- 핵심: 주휴 계산 (법요건 반영) ---------- */
+
+  function earningsForEntry(e: Entry) {
+    if (e.mode === "hour") {
+      const rate = e.entryRate ?? rateNum; // 개별 시급 없으면 전역 시급 사용
+      return (e.hours ?? 0) * rate;
+    } else if (e.mode === "daily") {
+      return e.dailyRate ?? 0;
+    }
+    return 0;
+  }
+
+  function calculateTotalsForMonth() {
+    const cells = getMonthGrid();
+    const weeks: (Date | null)[][] = [];
+    for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+
+    let baseSum = 0;
+    let weeklyBonus = 0;
+
+    for (const week of weeks) {
+      let weekHours = 0;
+      let daysWorked = 0;
+
+      for (const day of week) {
+        if (!day) continue;
+        const key = formatDateKey(day);
+        const e = entries[key];
+        if (e) {
+          if (e.mode === "hour") {
+            const h = (e as any).hours || 0;
+            if (h > 0) daysWorked++;
+            weekHours += h;
+            baseSum += earningsForEntry(e);
+          } else {
+            const dr = (e as any).dailyRate || 0;
+            if (dr > 0) daysWorked++;
+            baseSum += earningsForEntry(e);
+            // 일급은 시간으로 환산하지 않음(필요 시 환산 규칙 추가 가능)
+          }
+        }
+      }
+
+      // 법적 조건 반영:
+      // 1) 주 총 근로시간 >= 15
+      // 2) 소정근로일을 '모두 개근'했을 때만 주휴지급
+      if (
+        includeWeekly &&
+        weekHours >= WEEKLY_HOUR_THRESHOLD &&
+        daysWorked === prescribedDaysNum
+      ) {
+        const avg = weekHours / daysWorked;
+        weeklyBonus += avg * rateNum;
+      }
+    }
+
+    return { baseSum, weeklyBonus, total: baseSum + weeklyBonus };
+  }
+
+  const totals = calculateTotalsForMonth();
+
+  /* ---------- 렌더링 (달력, 모달 포함) ---------- */
   const cells = getMonthGrid();
   const monthName = new Date(year, month, 1).toLocaleString("ko-KR", {
     year: "numeric",
@@ -447,10 +432,10 @@ export default function Index() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* 임시 배너 자리 (AdMobBanner 대신) */}
       <View style={{ alignItems: "center", marginVertical: 8 }}>
         <AdMobBanner />
       </View>
+
       <View style={styles.header}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <TouchableOpacity
@@ -470,10 +455,7 @@ export default function Index() {
 
         <TouchableOpacity
           style={styles.rateBtn}
-          onPress={() => {
-            // 시급 입력 버튼 누르면 시급 모달 오픈
-            setRateModalVisible(true);
-          }}
+          onPress={() => setRateModalVisible(true)}
         >
           <Text style={{ color: "#fff" }}>시급 입력</Text>
         </TouchableOpacity>
@@ -513,13 +495,10 @@ export default function Index() {
                     {`${String((e as any).startHour).padStart(2, "0")}:${String(
                       (e as any).startMinute
                     ).padStart(2, "0")}`}{" "}
-                    +{`${""}`} {/* placeholder to keep typescript happy */}
-                    {` - ${String((e as any).endHour).padStart(
-                      2,
-                      "0"
-                    )}:${String((e as any).endMinute).padStart(2, "0")} (${
-                      (e as any).hours
-                    }h)`}
+                    -{" "}
+                    {`${String((e as any).endHour).padStart(2, "0")}:${String(
+                      (e as any).endMinute
+                    ).padStart(2, "0")} (${(e as any).hours}h)`}
                   </Text>
                 ) : (
                   <Text style={styles.subText}>일급</Text>
@@ -561,10 +540,13 @@ export default function Index() {
           <Text style={{ fontWeight: "700", marginTop: 6 }}>
             이번달 총 금액: {Math.round(totals.total).toLocaleString()}원
           </Text>
+          <Text style={{ fontSize: 12, color: "#666", marginTop: 6 }}>
+            소정근로일: {prescribedDaysNum}일 기준 (시급 모달에서 변경 가능)
+          </Text>
         </View>
       </View>
 
-      {/* ====== 시급 모달 ====== */}
+      {/* ====== 시급 모달 (소정근로일 설정 포함) ====== */}
       <Modal visible={rateModalVisible} transparent animationType="slide">
         <View style={styles.modalWrap}>
           <View style={styles.modalBox}>
@@ -578,6 +560,19 @@ export default function Index() {
               style={styles.input}
               placeholder="예: 10000"
             />
+
+            <Text style={{ marginTop: 10 }}>소정근로일 (주 기준, 예: 5)</Text>
+            <TextInput
+              keyboardType="numeric"
+              value={prescribedDays}
+              onChangeText={setPrescribedDays}
+              style={styles.input}
+              placeholder="예: 5"
+            />
+            <Text style={{ fontSize: 12, color: "#666", marginTop: 6 }}>
+              법적 기준에 맞게 '소정근로일'을 설정하세요. (예: 주5일 근무자는 5)
+            </Text>
+
             <View
               style={{
                 flexDirection: "row",
@@ -602,7 +597,7 @@ export default function Index() {
         </View>
       </Modal>
 
-      {/* ====== 날짜 입력 모달 (시작/종료 입력) ====== */}
+      {/* ====== 날짜 입력 모달 ====== */}
       <Modal visible={dayModalVisible} transparent animationType="slide">
         <View style={styles.modalWrap}>
           <ScrollView
@@ -737,7 +732,6 @@ export default function Index() {
                 </>
               )}
 
-              {/* 복사/붙여넣기 버튼 추가 (저장/취소는 기존 스타일 유지) */}
               <View
                 style={{
                   flexDirection: "row",
@@ -766,7 +760,6 @@ export default function Index() {
                 </TouchableOpacity>
               </View>
 
-              {/* 버튼: 삭제 / 취소 / 저장 (원래 스타일 유지) */}
               <View
                 style={{
                   flexDirection: "row",
@@ -811,6 +804,7 @@ export default function Index() {
   );
 }
 
+/* ---------- 스타일 ---------- */
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 10, backgroundColor: "#fff" },
   header: {
@@ -890,35 +884,6 @@ const styles = StyleSheet.create({
   },
   modeBtnActive: { backgroundColor: "#2b8aef" },
 
-  /* 버튼 정렬 스타일 (동일 너비로 정렬) */
-  modalButtonRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 12,
-  },
-  modalButton: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    marginHorizontal: 6,
-    minWidth: 80,
-  },
-  deleteButton: {
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderColor: "#f1a1a1",
-  },
-  cancelButton: {
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderColor: "#ccc",
-  },
-  saveButton: { backgroundColor: "#2b8aef" },
-  modalButtonText: { fontWeight: "600", color: "#333" },
-
-  /* 복사/붙여넣기 관련 작은 버튼 */
   smallBtn: {
     paddingVertical: 6,
     paddingHorizontal: 10,
