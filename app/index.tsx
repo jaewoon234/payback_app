@@ -57,9 +57,11 @@ type Entry =
       endHour: number;
       endMinute: number;
       hours: number;
+      breakMinutes?: number;
       entryRate?: number | null;
+      note?: string;
     }
-  | { mode: "daily"; dailyRate: number };
+  | { mode: "daily"; dailyRate: number; note?: string };
 
 export default function Index() {
   const today = new Date();
@@ -77,9 +79,11 @@ export default function Index() {
   const prescribedDaysNum = Number(prescribedDays) || 5;
 
   // 모달
+  const [breakMinutes, setBreakMinutes] = useState<string>("0"); // 기본 0분
   const [rateModalVisible, setRateModalVisible] = useState(false);
   const [dayModalVisible, setDayModalVisible] = useState(false);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState<string>("");
 
   // 날짜 입력 폼
   const [inputMode, setInputMode] = useState<"hour" | "daily">("hour");
@@ -160,10 +164,12 @@ export default function Index() {
         setStartMinute(String(e.startMinute));
         setEndHour(String(e.endHour));
         setEndMinute(String(e.endMinute));
+        setBreakMinutes(String(e.breakMinutes)); // ✅ 기존 휴게시간 불러오기
       } else {
         setInputMode("daily");
         setInputDailyRate(String(e.dailyRate));
       }
+      setNoteText(e.note || ""); // ✅ 기존 메모 불러오기
     } else {
       setInputMode("hour");
       setStartHour("");
@@ -171,6 +177,7 @@ export default function Index() {
       setEndHour("");
       setEndMinute("");
       setInputDailyRate("");
+      setNoteText(""); // 기본값
     }
 
     setDayModalVisible(true);
@@ -190,7 +197,8 @@ export default function Index() {
     sH: number,
     sM: number,
     eH: number,
-    eM: number
+    eM: number,
+    breakMinutes: number
   ) {
     const start = sH * 60 + sM;
     let end = eH * 60 + eM;
@@ -199,6 +207,7 @@ export default function Index() {
       // 다음날로 넘긴 것으로 간주
       durationMin = 24 * 60 - start + end;
     }
+    durationMin -= breakMinutes;
     return Math.round((durationMin / 60) * 100) / 100;
   }
 
@@ -209,22 +218,24 @@ export default function Index() {
       const sM = parseIntSafe(startMinute);
       const eH = parseIntSafe(endHour);
       const eM = parseIntSafe(endMinute);
-      if ([sH, sM, eH, eM].some((v) => Number.isNaN(v))) return null;
-      const hoursDecimal = computeHoursFromTimes(sH, sM, eH, eM);
+      const breakMins = parseIntSafe(breakMinutes) || 0;
+
       return {
         mode: "hour",
         startHour: sH,
         startMinute: sM,
         endHour: eH,
         endMinute: eM,
-        hours: hoursDecimal,
+        breakMinutes: breakMins,
+        hours: computeHoursFromTimes(sH, sM, eH, eM, breakMins),
         entryRate: useGlobalRateForDay
           ? undefined
           : Number(inputDailyRate) || 0,
-      } as Entry;
+        note: noteText,
+      };
     } else {
       const dr = Number(inputDailyRate) || 0;
-      return { mode: "daily", dailyRate: dr } as Entry;
+      return { mode: "daily", dailyRate: dr, note: noteText } as Entry;
     }
   }
 
@@ -270,6 +281,8 @@ export default function Index() {
       const sM = parseIntSafe(startMinute);
       const eH = parseIntSafe(endHour);
       const eM = parseIntSafe(endMinute);
+      const breakMins = parseIntSafe(breakMinutes) || 0;
+      const hoursDecimal = computeHoursFromTimes(sH, sM, eH, eM, breakMins);
       if ([sH, sM, eH, eM].some((v) => Number.isNaN(v))) {
         return Alert.alert("입력 오류", "시와 분을 숫자로 입력해주세요.");
       }
@@ -288,8 +301,6 @@ export default function Index() {
           "시간은 0~23, 분은 0~59 사이여야 합니다."
         );
       }
-
-      const hoursDecimal = computeHoursFromTimes(sH, sM, eH, eM);
       if (hoursDecimal <= 0) {
         // 0시간이면 삭제 처리
         const next = { ...entries };
@@ -320,9 +331,11 @@ export default function Index() {
         endHour: eH,
         endMinute: eM,
         hours: hoursDecimal,
+        breakMinutes: breakMins,
         entryRate: useGlobalRateForDay
           ? undefined
           : Number(inputDailyRate) || 0,
+        note: noteText,
       } as Entry;
       await persistEntries(next);
     } else {
@@ -331,7 +344,12 @@ export default function Index() {
         return Alert.alert("입력 오류", "일급은 0 이상으로 입력하세요.");
       const next = { ...entries };
       if (dr <= 0) delete next[selectedDateKey];
-      else next[selectedDateKey] = { mode: "daily", dailyRate: dr } as Entry;
+      else
+        next[selectedDateKey] = {
+          mode: "daily",
+          dailyRate: dr,
+          note: noteText,
+        } as Entry;
       await persistEntries(next);
     }
 
@@ -382,6 +400,9 @@ export default function Index() {
     let baseSum = 0;
     let weeklyBonus = 0;
 
+    let totalMinutes = 0;
+    let totalDays = 0;
+
     for (const week of weeks) {
       let weekHours = 0;
       let daysWorked = 0;
@@ -394,6 +415,7 @@ export default function Index() {
           if (e.mode === "hour") {
             const h = (e as any).hours || 0;
             if (h > 0) daysWorked++;
+            totalMinutes += h * 60; // 시간 → 분
             weekHours += h;
             baseSum += earningsForEntry(e);
           } else {
@@ -404,7 +426,7 @@ export default function Index() {
           }
         }
       }
-
+      totalDays += daysWorked;
       // 법적 조건 반영:
       // 1) 주 총 근로시간 >= 15
       // 2) 소정근로일을 '모두 개근'했을 때만 주휴지급
@@ -417,8 +439,16 @@ export default function Index() {
         weeklyBonus += avg * rateNum;
       }
     }
-
-    return { baseSum, weeklyBonus, total: baseSum + weeklyBonus };
+    const totalHours = Math.floor(totalMinutes / 60);
+    const totalRemainMinutes = totalMinutes % 60;
+    return {
+      baseSum,
+      weeklyBonus,
+      total: baseSum + weeklyBonus,
+      totalDays,
+      totalHours,
+      totalRemainMinutes,
+    };
   }
 
   const totals = calculateTotalsForMonth();
@@ -503,6 +533,19 @@ export default function Index() {
                 ) : (
                   <Text style={styles.subText}>일급</Text>
                 ))}
+              {e && e.note ? (
+                <Text
+                  style={{
+                    fontSize: 8,
+                    backgroundColor: "#fffa91", // 형광색
+                    padding: 1,
+                    marginTop: 0,
+                    borderRadius: 0,
+                  }}
+                >
+                  {e.note}
+                </Text>
+              ) : null}
             </TouchableOpacity>
           );
         }}
@@ -542,6 +585,10 @@ export default function Index() {
           </Text>
           <Text style={{ fontSize: 12, color: "#666", marginTop: 6 }}>
             소정근로일: {prescribedDaysNum}일 기준 (시급 모달에서 변경 가능)
+          </Text>
+          <Text style={{ fontSize: 12, color: "#666", marginTop: 4 }}>
+            총 근무일: {totals.totalDays}일, 총 근무시간: {totals.totalHours}
+            시간 {totals.totalRemainMinutes}분
           </Text>
         </View>
       </View>
@@ -687,6 +734,14 @@ export default function Index() {
                     </View>
                   </View>
 
+                  <Text style={{ marginTop: 3 }}>휴게시간 (분)</Text>
+                  <TextInput
+                    keyboardType="numeric"
+                    value={breakMinutes}
+                    onChangeText={setBreakMinutes}
+                    style={styles.input}
+                    placeholder="예: 30"
+                  />
                   <View
                     style={{
                       flexDirection: "row",
@@ -718,6 +773,13 @@ export default function Index() {
                       </Text>
                     </>
                   )}
+                  <Text style={{ marginTop: 8 }}>메모</Text>
+                  <TextInput
+                    value={noteText}
+                    onChangeText={setNoteText}
+                    style={[styles.input, { width: "100%" }]}
+                    placeholder="이날 메모를 입력하세요."
+                  />
                 </>
               ) : (
                 <>
@@ -824,10 +886,10 @@ const styles = StyleSheet.create({
   weekDay: { width: `${100 / 7}%`, textAlign: "center", fontWeight: "600" },
   dayCell: {
     width: `${100 / 7}%`,
-    height: 120,
+    height: 90,
     borderWidth: 0.5,
     borderColor: "#eee",
-    padding: 6,
+    padding: 1,
     alignItems: "flex-start",
   },
   dayEmpty: {
@@ -838,8 +900,8 @@ const styles = StyleSheet.create({
     borderColor: "#fff",
   },
   dayNum: { fontSize: 12 },
-  moneyText: { fontSize: 11, color: "#111", fontWeight: "600", marginTop: 6 },
-  subText: { fontSize: 10, color: "#666" },
+  moneyText: { fontSize: 9, color: "#111", fontWeight: "600", marginTop: 2 },
+  subText: { fontSize: 8, color: "#666" },
   today: { borderColor: "#2b8aef", borderWidth: 1.5 },
   summary: {
     padding: 10,
@@ -863,9 +925,10 @@ const styles = StyleSheet.create({
   input: {
     borderWidth: 1,
     borderColor: "#ddd",
-    padding: 8,
+    padding: 3,
     borderRadius: 6,
-    marginTop: 6,
+    marginTop: 1,
+    width: 60, // 원하는 가로 길이(px)로 설정,
   },
 
   modalBtn: {
